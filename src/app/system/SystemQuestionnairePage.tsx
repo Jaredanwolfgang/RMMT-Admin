@@ -36,7 +36,7 @@ import {
   DialogTitle,
   DialogFooter,
 } from '@/components/ui/dialog'
-import { GripVertical, Trash2, LoaderCircle, Plus, X } from 'lucide-react'
+import { GripVertical, Trash2, LoaderCircle, Plus, X, ChevronUp, ChevronDown } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
 type QuestionnairePage = {
@@ -123,11 +123,19 @@ function DesignerBlock({
   onSelect,
   onDelete,
   isSelected,
+  canMoveToPrevPage,
+  canMoveToNextPage,
+  onMoveToPrevPage,
+  onMoveToNextPage,
 }: {
   item: QuestionnaireItem
   onSelect: () => void
   onDelete: () => void
   isSelected: boolean
+  canMoveToPrevPage: boolean
+  canMoveToNextPage: boolean
+  onMoveToPrevPage: () => void
+  onMoveToNextPage: () => void
 }) {
   const [mouseOver, setMouseOver] = useState(false)
   const {
@@ -159,20 +167,66 @@ function DesignerBlock({
       onMouseLeave={() => setMouseOver(false)}
       onClick={(e) => {
         e.stopPropagation()
+        const target = e.target as HTMLElement
+        if (target.closest('[data-no-select="true"]')) return
         onSelect()
       }}
     >
-      <div className="absolute right-0 top-0 z-10 flex h-full items-stretch">
+      <div className="absolute right-0 top-0 z-10 flex h-full items-stretch" data-no-select="true">
         <button
           type="button"
           className="cursor-grab touch-none rounded rounded-l-none border bg-background p-2 hover:bg-muted"
           aria-label="拖拽排序"
           {...attributes}
           {...listeners}
+          data-no-select="true"
+          onMouseDown={(e) => e.stopPropagation()}
+          onPointerDown={(e) => e.stopPropagation()}
           onClick={(e) => e.stopPropagation()}
         >
           <GripVertical className="h-4 w-4" />
         </button>
+        <div
+          className="flex h-full w-9 flex-col overflow-hidden rounded rounded-l-none border-l-0 border bg-background"
+          data-no-select="true"
+          onMouseDown={(e) => e.stopPropagation()}
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          <button
+            type="button"
+            className={cn(
+              'flex h-1/2 items-center justify-center border-b',
+              canMoveToPrevPage ? 'hover:bg-muted' : 'cursor-not-allowed text-muted-foreground/50'
+            )}
+            onClick={(e) => {
+              e.preventDefault()
+              e.stopPropagation()
+              if (!canMoveToPrevPage) return
+              onMoveToPrevPage()
+            }}
+            disabled={!canMoveToPrevPage}
+            aria-label="移动到上一分页"
+          >
+            {canMoveToPrevPage ? <ChevronUp className="h-4 w-4" /> : null}
+          </button>
+          <button
+            type="button"
+            className={cn(
+              'flex h-1/2 items-center justify-center',
+              canMoveToNextPage ? 'hover:bg-muted' : 'cursor-not-allowed text-muted-foreground/50'
+            )}
+            onClick={(e) => {
+              e.preventDefault()
+              e.stopPropagation()
+              if (!canMoveToNextPage) return
+              onMoveToNextPage()
+            }}
+            disabled={!canMoveToNextPage}
+            aria-label="移动到下一分页"
+          >
+            {canMoveToNextPage ? <ChevronDown className="h-4 w-4" /> : null}
+          </button>
+        </div>
         {mouseOver && (
           <Button
             type="button"
@@ -180,10 +234,12 @@ function DesignerBlock({
             size="icon"
             className="h-full rounded-l-none border-l-0 bg-destructive/10 text-destructive hover:bg-destructive hover:text-destructive-foreground"
             onClick={(e) => {
+              e.preventDefault()
               e.stopPropagation()
               onDelete()
             }}
             aria-label="删除"
+            data-no-select="true"
           >
             <Trash2 className="h-4 w-4" />
           </Button>
@@ -243,6 +299,7 @@ export function SystemQuestionnairePage() {
   }, [loadList])
 
   const currentPage = pages.find((p) => p.id === selectedPageId) ?? null
+  const currentPageIndex = selectedPageId == null ? -1 : pages.findIndex((p) => p.id === selectedPageId)
   const items = currentPage?.items ?? []
   const selectedItem = pages.flatMap((p) => p.items).find((i) => i.id === selectedId)
 
@@ -304,6 +361,71 @@ export function SystemQuestionnairePage() {
       await loadList()
       setSelectedPageId(res.id)
       setSelectedId(null)
+    } finally {
+      setSaveLoading(false)
+    }
+  }
+
+  const movePage = async (fromIndex: number, toIndex: number) => {
+    if (fromIndex < 0 || toIndex < 0 || fromIndex >= pages.length || toIndex >= pages.length) return
+    const reordered = arrayMove(pages, fromIndex, toIndex).map((p, i) => ({ ...p, index: i + 1 }))
+    setPages(reordered)
+    setSaveLoading(true)
+    try {
+      for (let i = 0; i < reordered.length; i++) {
+        await api.put(`/questionnaire/page/${reordered[i].id}`, { index: i + 1 })
+      }
+      await loadList()
+    } catch {
+      await loadList()
+    } finally {
+      setSaveLoading(false)
+    }
+  }
+
+  const moveItemAcrossPage = async (itemId: string, direction: 'prev' | 'next') => {
+    if (selectedPageId == null) return
+    const fromPageIndex = pages.findIndex((p) => p.id === selectedPageId)
+    if (fromPageIndex < 0) return
+    const toPageIndex = direction === 'prev' ? fromPageIndex - 1 : fromPageIndex + 1
+    if (toPageIndex < 0 || toPageIndex >= pages.length) return
+
+    const fromPage = pages[fromPageIndex]
+    const toPage = pages[toPageIndex]
+    const fromItems = [...fromPage.items]
+    const itemIndex = fromItems.findIndex((it) => it.id === itemId)
+    if (itemIndex < 0) return
+    const [movedItem] = fromItems.splice(itemIndex, 1)
+    const toItems = [...toPage.items]
+    if (direction === 'prev') {
+      toItems.push({ ...movedItem, page_id: toPage.id })
+    } else {
+      toItems.unshift({ ...movedItem, page_id: toPage.id })
+    }
+
+    const nextPages = pages.map((p, idx) => {
+      if (idx === fromPageIndex) return { ...p, items: fromItems }
+      if (idx === toPageIndex) return { ...p, items: toItems }
+      return p
+    })
+    setPages(nextPages)
+    setSaveLoading(true)
+    try {
+      for (let i = 0; i < fromItems.length; i++) {
+        await api.put(`/questionnaire/item/${fromItems[i].id}`, {
+          page_id: fromPage.id,
+          index_in_page: i + 1,
+        })
+      }
+      for (let i = 0; i < toItems.length; i++) {
+        await api.put(`/questionnaire/item/${toItems[i].id}`, {
+          page_id: toPage.id,
+          index_in_page: i + 1,
+        })
+      }
+      await loadList()
+    } catch {
+      await loadList()
     } finally {
       setSaveLoading(false)
     }
@@ -424,22 +546,55 @@ export function SystemQuestionnairePage() {
               </Button>
             </div>
             <div className="space-y-1">
-              {pages.map((p) => (
-                <button
+              {pages.map((p, idx) => (
+                <div
                   key={p.id}
-                  type="button"
                   className={cn(
-                    'w-full rounded-md border px-3 py-2 text-left text-sm',
-                    selectedPageId === p.id ? 'border-primary bg-primary/5' : 'border-border hover:bg-muted/40'
+                    'flex w-full overflow-hidden rounded-md border text-sm',
+                    selectedPageId === p.id ? 'border-primary bg-primary/5' : 'border-border'
                   )}
-                  onClick={() => {
-                    setSelectedPageId(p.id)
-                    setSelectedId(null)
-                  }}
                 >
-                  <div className="font-medium truncate">{p.title}</div>
-                  {p.remark ? <div className="text-xs text-muted-foreground line-clamp-1">{p.remark}</div> : null}
-                </button>
+                  <button
+                    type="button"
+                    className={cn(
+                      'flex-1 px-3 py-2 text-left',
+                      selectedPageId === p.id ? '' : 'hover:bg-muted/40'
+                    )}
+                    onClick={() => {
+                      setSelectedPageId(p.id)
+                      setSelectedId(null)
+                    }}
+                  >
+                    <div className="font-medium truncate">{p.title}</div>
+                    {p.remark ? <div className="text-xs text-muted-foreground line-clamp-1">{p.remark}</div> : null}
+                  </button>
+                  <div className="flex w-8 flex-col border-l">
+                    <button
+                      type="button"
+                      className={cn(
+                        'flex h-1/2 items-center justify-center border-b',
+                        idx > 0 ? 'hover:bg-muted' : 'cursor-not-allowed text-muted-foreground/50'
+                      )}
+                      onClick={() => idx > 0 && movePage(idx, idx - 1)}
+                      disabled={saveLoading || idx === 0}
+                      aria-label="分页上移"
+                    >
+                      {idx > 0 ? <ChevronUp className="h-3.5 w-3.5" /> : null}
+                    </button>
+                    <button
+                      type="button"
+                      className={cn(
+                        'flex h-1/2 items-center justify-center',
+                        idx < pages.length - 1 ? 'hover:bg-muted' : 'cursor-not-allowed text-muted-foreground/50'
+                      )}
+                      onClick={() => idx < pages.length - 1 && movePage(idx, idx + 1)}
+                      disabled={saveLoading || idx === pages.length - 1}
+                      aria-label="分页下移"
+                    >
+                      {idx < pages.length - 1 ? <ChevronDown className="h-3.5 w-3.5" /> : null}
+                    </button>
+                  </div>
+                </div>
               ))}
               {pages.length === 0 && (
                 <div className="rounded-md border border-dashed p-3 text-xs text-muted-foreground">
@@ -536,6 +691,10 @@ export function SystemQuestionnairePage() {
                       onSelect={() => setSelectedId(item.id)}
                       onDelete={() => setDeleteConfirmId(item.id)}
                       isSelected={selectedId === item.id}
+                      canMoveToPrevPage={currentPageIndex > 0}
+                      canMoveToNextPage={currentPageIndex >= 0 && currentPageIndex < pages.length - 1}
+                      onMoveToPrevPage={() => moveItemAcrossPage(item.id, 'prev')}
+                      onMoveToNextPage={() => moveItemAcrossPage(item.id, 'next')}
                     />
                   ))
                 )}
