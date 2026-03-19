@@ -2,9 +2,15 @@ import axios, { type AxiosError } from 'axios'
 import { getToken, setToken } from './auth'
 import type { ApiResponse } from '@/types/api'
 
-const baseURL = import.meta.env.VITE_API_URL
-  ? `${import.meta.env.VITE_API_URL}/api/admin`
-  : '/api/admin'
+/** 非空才直连后端；留空则用相对路径 /api，由 Vite 代理 */
+function apiRootFromEnv(): string | undefined {
+  const v = import.meta.env.VITE_API_URL
+  if (v == null || String(v).trim() === '') return undefined
+  return String(v).replace(/\/$/, '')
+}
+
+const root = apiRootFromEnv()
+const baseURL = root ? `${root}/api/admin` : '/api/admin'
 
 export const api = axios.create({
   baseURL,
