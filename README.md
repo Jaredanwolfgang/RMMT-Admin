@@ -48,3 +48,5 @@ npm run dev
 | 变量 | 说明 |
 |------|------|
 | VITE_API_URL | 后端 API 根地址，如 `http://localhost:5001`（请求会发往 `VITE_API_URL/api/admin`） |
+
+<!-- commit-test: 2026-06-02 -->
