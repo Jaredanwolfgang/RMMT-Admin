@@ -36,8 +36,10 @@ import {
   DialogTitle,
   DialogFooter,
 } from '@/components/ui/dialog'
-import { GripVertical, Trash2, LoaderCircle, Plus, X } from 'lucide-react'
+import { GripVertical, Trash2, LoaderCircle, Plus, X, ChevronUp, ChevronDown } from 'lucide-react'
 import { cn } from '@/lib/utils'
+
+type PageBoard = 'choice' | 'text'
 
 type QuestionnairePage = {
   id: number
@@ -78,6 +80,23 @@ const QUESTION_TYPES = [
   { type: 'select', label: '单选' },
   { type: 'checkbox', label: '多选' },
 ] as const
+
+const TEXT_QUESTION_TYPES = new Set(['text', 'textarea', 'input'])
+
+const PAGE_BOARDS: { key: PageBoard; title: string; emptyText: string }[] = [
+  { key: 'choice', title: '选择题', emptyText: '暂无选择题分页' },
+  { key: 'text', title: '文本题', emptyText: '暂无文本题分页' },
+]
+
+function isTextQuestionType(type?: string) {
+  return TEXT_QUESTION_TYPES.has((type || '').toLowerCase())
+}
+
+function getPageBoard(page: QuestionnairePage): PageBoard {
+  if (page.title.includes('文本')) return 'text'
+  if (page.items.length > 0 && page.items.every((item) => isTextQuestionType(item.type))) return 'text'
+  return 'choice'
+}
 
 function parseParamsOptions(params?: string): string[] {
   try {
@@ -123,11 +142,19 @@ function DesignerBlock({
   onSelect,
   onDelete,
   isSelected,
+  canMoveToPrevPage,
+  canMoveToNextPage,
+  onMoveToPrevPage,
+  onMoveToNextPage,
 }: {
   item: QuestionnaireItem
   onSelect: () => void
   onDelete: () => void
   isSelected: boolean
+  canMoveToPrevPage: boolean
+  canMoveToNextPage: boolean
+  onMoveToPrevPage: () => void
+  onMoveToNextPage: () => void
 }) {
   const [mouseOver, setMouseOver] = useState(false)
   const {
@@ -159,20 +186,65 @@ function DesignerBlock({
       onMouseLeave={() => setMouseOver(false)}
       onClick={(e) => {
         e.stopPropagation()
+        const target = e.target as HTMLElement
+        if (target.closest('[data-no-select="true"]')) return
         onSelect()
       }}
     >
-      <div className="absolute right-0 top-0 z-10 flex h-full items-stretch">
+      <div className="absolute right-0 top-0 z-10 flex h-full items-stretch" data-no-select="true">
         <button
           type="button"
           className="cursor-grab touch-none rounded rounded-l-none border bg-background p-2 hover:bg-muted"
           aria-label="拖拽排序"
           {...attributes}
           {...listeners}
+          data-no-select="true"
+          onMouseDown={(e) => e.stopPropagation()}
           onClick={(e) => e.stopPropagation()}
         >
           <GripVertical className="h-4 w-4" />
         </button>
+        <div
+          className="flex h-full w-9 flex-col overflow-hidden rounded rounded-l-none border-l-0 border bg-background"
+          data-no-select="true"
+          onMouseDown={(e) => e.stopPropagation()}
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          <button
+            type="button"
+            className={cn(
+              'flex h-1/2 items-center justify-center border-b',
+              canMoveToPrevPage ? 'hover:bg-muted' : 'cursor-not-allowed text-muted-foreground/50'
+            )}
+            onClick={(e) => {
+              e.preventDefault()
+              e.stopPropagation()
+              if (!canMoveToPrevPage) return
+              onMoveToPrevPage()
+            }}
+            disabled={!canMoveToPrevPage}
+            aria-label="移动到上一分页"
+          >
+            {canMoveToPrevPage ? <ChevronUp className="h-4 w-4" /> : null}
+          </button>
+          <button
+            type="button"
+            className={cn(
+              'flex h-1/2 items-center justify-center',
+              canMoveToNextPage ? 'hover:bg-muted' : 'cursor-not-allowed text-muted-foreground/50'
+            )}
+            onClick={(e) => {
+              e.preventDefault()
+              e.stopPropagation()
+              if (!canMoveToNextPage) return
+              onMoveToNextPage()
+            }}
+            disabled={!canMoveToNextPage}
+            aria-label="移动到下一分页"
+          >
+            {canMoveToNextPage ? <ChevronDown className="h-4 w-4" /> : null}
+          </button>
+        </div>
         {mouseOver && (
           <Button
             type="button"
@@ -180,17 +252,19 @@ function DesignerBlock({
             size="icon"
             className="h-full rounded-l-none border-l-0 bg-destructive/10 text-destructive hover:bg-destructive hover:text-destructive-foreground"
             onClick={(e) => {
+              e.preventDefault()
               e.stopPropagation()
               onDelete()
             }}
             aria-label="删除"
+            data-no-select="true"
           >
             <Trash2 className="h-4 w-4" />
           </Button>
         )}
       </div>
       {mouseOver && (
-        <div className="absolute left-1/2 top-1/2 z-10 -translate-x-1/2 -translate-y-1/2 animate-pulse rounded bg-muted/90 px-3 py-1 text-center text-xs text-muted-foreground">
+        <div className="pointer-events-none absolute left-1/2 top-1/2 z-10 -translate-x-1/2 -translate-y-1/2 animate-pulse rounded bg-muted/90 px-3 py-1 text-center text-xs text-muted-foreground">
           点击编辑属性或拖拽移动
         </div>
       )}
@@ -243,6 +317,9 @@ export function SystemQuestionnairePage() {
   }, [loadList])
 
   const currentPage = pages.find((p) => p.id === selectedPageId) ?? null
+  const currentPageBoard = currentPage ? getPageBoard(currentPage) : null
+  const currentBoardPages = currentPageBoard ? pages.filter((p) => getPageBoard(p) === currentPageBoard) : []
+  const currentPageIndex = selectedPageId == null ? -1 : currentBoardPages.findIndex((p) => p.id === selectedPageId)
   const items = currentPage?.items ?? []
   const selectedItem = pages.flatMap((p) => p.items).find((i) => i.id === selectedId)
 
@@ -295,15 +372,92 @@ export function SystemQuestionnairePage() {
     loadList()
   }
 
-  const addPage = async () => {
+  const addPage = async (board: PageBoard) => {
     setSaveLoading(true)
     try {
+      const title = board === 'text' ? '新文本题分页' : '新选择题分页'
       const res = getData<QuestionnairePage>(
-        await api.post('/questionnaire/page', { title: '新分页', remark: '' })
+        await api.post('/questionnaire/page', { title, remark: '' })
       )
       await loadList()
       setSelectedPageId(res.id)
       setSelectedId(null)
+    } finally {
+      setSaveLoading(false)
+    }
+  }
+
+  const movePage = async (board: PageBoard, fromIndex: number, toIndex: number) => {
+    const sectionPages = pages.filter((p) => getPageBoard(p) === board)
+    if (fromIndex < 0 || toIndex < 0 || fromIndex >= sectionPages.length || toIndex >= sectionPages.length) return
+    const reorderedSection = arrayMove(sectionPages, fromIndex, toIndex)
+    const nextPages = [...pages]
+    const sectionIndexes = pages
+      .map((p, idx) => (getPageBoard(p) === board ? idx : -1))
+      .filter((idx) => idx >= 0)
+    sectionIndexes.forEach((pageIndex, idx) => {
+      nextPages[pageIndex] = reorderedSection[idx]
+    })
+    const reordered = nextPages.map((p, i) => ({ ...p, index: i + 1 }))
+    setPages(reordered)
+    setSaveLoading(true)
+    try {
+      for (let i = 0; i < reordered.length; i++) {
+        await api.put(`/questionnaire/page/${reordered[i].id}`, { index: i + 1 })
+      }
+      await loadList()
+    } catch {
+      await loadList()
+    } finally {
+      setSaveLoading(false)
+    }
+  }
+
+  const moveItemAcrossPage = async (itemId: string, direction: 'prev' | 'next') => {
+    if (selectedPageId == null) return
+    if (!currentPageBoard) return
+    const sectionPages = pages.filter((p) => getPageBoard(p) === currentPageBoard)
+    const fromPageIndex = sectionPages.findIndex((p) => p.id === selectedPageId)
+    if (fromPageIndex < 0) return
+    const toPageIndex = direction === 'prev' ? fromPageIndex - 1 : fromPageIndex + 1
+    if (toPageIndex < 0 || toPageIndex >= sectionPages.length) return
+
+    const fromPage = sectionPages[fromPageIndex]
+    const toPage = sectionPages[toPageIndex]
+    const fromItems = [...fromPage.items]
+    const itemIndex = fromItems.findIndex((it) => it.id === itemId)
+    if (itemIndex < 0) return
+    const [movedItem] = fromItems.splice(itemIndex, 1)
+    const toItems = [...toPage.items]
+    if (direction === 'prev') {
+      toItems.push({ ...movedItem, page_id: toPage.id })
+    } else {
+      toItems.unshift({ ...movedItem, page_id: toPage.id })
+    }
+
+    const nextPages = pages.map((p) => {
+      if (p.id === fromPage.id) return { ...p, items: fromItems }
+      if (p.id === toPage.id) return { ...p, items: toItems }
+      return p
+    })
+    setPages(nextPages)
+    setSaveLoading(true)
+    try {
+      for (let i = 0; i < fromItems.length; i++) {
+        await api.put(`/questionnaire/item/${fromItems[i].id}`, {
+          page_id: fromPage.id,
+          index_in_page: i + 1,
+        })
+      }
+      for (let i = 0; i < toItems.length; i++) {
+        await api.put(`/questionnaire/item/${toItems[i].id}`, {
+          page_id: toPage.id,
+          index_in_page: i + 1,
+        })
+      }
+      await loadList()
+    } catch {
+      await loadList()
     } finally {
       setSaveLoading(false)
     }
@@ -348,7 +502,7 @@ export function SystemQuestionnairePage() {
         await api.post('/questionnaire/item', {
           title,
           type,
-          weight: type === 'text' ? 0 : 1,
+          weight: isTextQuestionType(type) ? 0 : 1,
           data_type: type === 'number' ? 'integer' : 'string',
           params: type === 'select' || type === 'checkbox' ? '{"options":[]}' : '{}',
           page_id: selectedPageId,
@@ -367,7 +521,7 @@ export function SystemQuestionnairePage() {
     if (!selectedId) return
     setSaveLoading(true)
     try {
-      const weightNum = propertyType === 'text' ? 0 : parseInt(propertyWeight, 10)
+      const weightNum = isTextQuestionType(propertyType) ? 0 : parseInt(propertyWeight, 10)
       const weight = Number.isNaN(weightNum) ? 1 : weightNum < 0 ? -1 : Math.round(weightNum)
       const selectedItem = pages.flatMap((p) => p.items).find((i) => i.id === selectedId)
       const optionsFiltered = propertyOptions.map((s) => s.trim()).filter(Boolean)
@@ -415,39 +569,77 @@ export function SystemQuestionnairePage() {
       </nav>
       <div className="flex flex-1 min-h-0 w-full">
         <aside className="w-[220px] shrink-0 flex flex-col gap-4 border-r border-muted bg-background p-4 overflow-y-auto">
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <p className="text-sm font-medium">分页</p>
-              <Button size="sm" variant="outline" onClick={addPage} disabled={saveLoading}>
-                <Plus className="h-4 w-4 mr-1" />
-                新建
-              </Button>
-            </div>
-            <div className="space-y-1">
-              {pages.map((p) => (
-                <button
-                  key={p.id}
-                  type="button"
-                  className={cn(
-                    'w-full rounded-md border px-3 py-2 text-left text-sm',
-                    selectedPageId === p.id ? 'border-primary bg-primary/5' : 'border-border hover:bg-muted/40'
-                  )}
-                  onClick={() => {
-                    setSelectedPageId(p.id)
-                    setSelectedId(null)
-                  }}
-                >
-                  <div className="font-medium truncate">{p.title}</div>
-                  {p.remark ? <div className="text-xs text-muted-foreground line-clamp-1">{p.remark}</div> : null}
-                </button>
-              ))}
-              {pages.length === 0 && (
-                <div className="rounded-md border border-dashed p-3 text-xs text-muted-foreground">
-                  暂无分页，请先新建分页
+          {PAGE_BOARDS.map((board) => {
+            const boardPages = pages.filter((p) => getPageBoard(p) === board.key)
+            return (
+              <div key={board.key} className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <p className="text-sm font-medium">{board.title}</p>
+                  <Button size="sm" variant="outline" onClick={() => addPage(board.key)} disabled={saveLoading}>
+                    <Plus className="h-4 w-4 mr-1" />
+                    新建
+                  </Button>
                 </div>
-              )}
-            </div>
-          </div>
+                <div className="space-y-1">
+                  {boardPages.map((p, idx) => (
+                    <div
+                      key={p.id}
+                      className={cn(
+                        'flex w-full overflow-hidden rounded-md border text-sm',
+                        selectedPageId === p.id ? 'border-primary bg-primary/5' : 'border-border'
+                      )}
+                    >
+                      <button
+                        type="button"
+                        className={cn(
+                          'flex-1 px-3 py-2 text-left',
+                          selectedPageId === p.id ? '' : 'hover:bg-muted/40'
+                        )}
+                        onClick={() => {
+                          setSelectedPageId(p.id)
+                          setSelectedId(null)
+                        }}
+                      >
+                        <div className="font-medium truncate">{p.title}</div>
+                        {p.remark ? <div className="text-xs text-muted-foreground line-clamp-1">{p.remark}</div> : null}
+                      </button>
+                      <div className="flex w-8 flex-col border-l">
+                        <button
+                          type="button"
+                          className={cn(
+                            'flex h-1/2 items-center justify-center border-b',
+                            idx > 0 ? 'hover:bg-muted' : 'cursor-not-allowed text-muted-foreground/50'
+                          )}
+                          onClick={() => idx > 0 && movePage(board.key, idx, idx - 1)}
+                          disabled={saveLoading || idx === 0}
+                          aria-label={`${board.title}分页上移`}
+                        >
+                          {idx > 0 ? <ChevronUp className="h-3.5 w-3.5" /> : null}
+                        </button>
+                        <button
+                          type="button"
+                          className={cn(
+                            'flex h-1/2 items-center justify-center',
+                            idx < boardPages.length - 1 ? 'hover:bg-muted' : 'cursor-not-allowed text-muted-foreground/50'
+                          )}
+                          onClick={() => idx < boardPages.length - 1 && movePage(board.key, idx, idx + 1)}
+                          disabled={saveLoading || idx === boardPages.length - 1}
+                          aria-label={`${board.title}分页下移`}
+                        >
+                          {idx < boardPages.length - 1 ? <ChevronDown className="h-3.5 w-3.5" /> : null}
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                  {boardPages.length === 0 && (
+                    <div className="rounded-md border border-dashed p-3 text-xs text-muted-foreground">
+                      {board.emptyText}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )
+          })}
 
           <div className="space-y-2">
             <p className="text-sm text-muted-foreground">添加题目</p>
@@ -536,6 +728,10 @@ export function SystemQuestionnairePage() {
                       onSelect={() => setSelectedId(item.id)}
                       onDelete={() => setDeleteConfirmId(item.id)}
                       isSelected={selectedId === item.id}
+                      canMoveToPrevPage={currentPageIndex > 0}
+                      canMoveToNextPage={currentPageIndex >= 0 && currentPageIndex < pages.length - 1}
+                      onMoveToPrevPage={() => moveItemAcrossPage(item.id, 'prev')}
+                      onMoveToNextPage={() => moveItemAcrossPage(item.id, 'next')}
                     />
                   ))
                 )}
@@ -573,7 +769,7 @@ export function SystemQuestionnairePage() {
                   ))}
                 </select>
               </div>
-              {propertyType !== 'text' && (
+              {!isTextQuestionType(propertyType) && (
                 <div className="space-y-2">
                   <Label>默认权重（整数，-1 表示不参与匹配）</Label>
                   <Input
