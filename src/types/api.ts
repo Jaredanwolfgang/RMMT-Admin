@@ -31,6 +31,8 @@ export interface QuestionnaireItem {
   params?: string
   type: string
   index: number
+  page_id?: number
+  index_in_page?: number
   updated_at?: string
   created_at?: string
 }
